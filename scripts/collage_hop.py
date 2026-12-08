@@ -422,19 +422,22 @@ def _cut_slots(rects, w, h):
     return sorted(set(out))
 
 
-def _big_rect(kind, size, aspect, rects=()):
+def _big_rect(kind, size, aspect, rects=(), pos="C"):
+    """Big hook / punchline shot. pos "L" / "C" / "R" slides a cut-out across at the same size (a hop with no size
+    jump, e.g. to hide a splice inside the hook)."""
     if kind == "box":
         w, h = WIN_SIZES["L"]
         return (W - w) // 2, 330, w, h
     w = {"L": 760, "XL": 900}[size]
     h = int(w / aspect)
+    x = {"L": int(SAFE["x0"] - 0.10 * w), "C": (W - w) // 2, "R": int(SAFE["x1"] + 0.10 * w - w)}[pos]
     seams = [y + th for _, y, _, th in rects if 1100 <= y + th <= 1480]   # stand on the seam nearest y=1280
     b = min(seams, key=lambda v: abs(v - 1280)) if seams else 1280
-    return (W - w) // 2, b - h, w, h
+    return x, b - h, w, h
 
 
 def plan_hops(sections, words, splices, seed=11, min_gap=0.62, max_gap=1.3, kind="cut", aspect=0.9):
-    """Window positions over time: [(t, x, y, w, h, kind)]. Hops land on word starts every ~0.6-1.3 s, always on
+    """Window positions over time: [(t, x, y, w, h, kind, big)]. Hops land on word starts every ~0.6-1.3 s, always on
     a section change, on every splice and on every big shot, never twice on the same spot, far enough to read as a
     hop. kind "cut" = her cut-out (sizes S..XL, standing on seams), "box" = the square window. aspect = cut box w/h."""
     rng = random.Random(seed)
@@ -469,7 +472,7 @@ def plan_hops(sections, words, splices, seed=11, min_gap=0.62, max_gap=1.3, kind
             big = next((b for b in sec.big if b[0] - 1e-3 <= t < b[1]), None)
             if big:
                 k = big[2]
-                x, y, w, h = _big_rect(k, big[3], aspect, rects)
+                x, y, w, h = _big_rect(k, big[3], aspect, rects, big[4] if len(big) > 4 else "C")
             else:
                 k = kind
                 for _ in range(8):
@@ -497,7 +500,7 @@ def plan_hops(sections, words, splices, seed=11, min_gap=0.62, max_gap=1.3, kind
                     slots = far or slots
                 x, y = rng.choice(slots)
                 xl_used |= w == CUT_W["XL"]
-            hop = (t, x, y, w, h, k)
+            hop = (t, x, y, w, h, k, bool(big))                # last field: a big (still, no-pop) shot
             hops.append(hop)
             prev = hop
     return hops
@@ -666,11 +669,13 @@ class _Frames:
 
 
 def render(out_mp4, cut, sections, hops, captions, bigs, track, palette="prism", tail=0.35,
-           face_frac=(0.37, 0.26), crf=14, stills=None, alpha_dir=None, cbox=None, shadow=0.30, zooms=()):
+           face_frac=(0.37, 0.26), crf=14, stills=None, alpha_dir=None, cbox=None, shadow=0.30, zooms=(),
+           look=None):
     """Picture only (no audio), 1080x1920 @30 fps, H.264 crf 14 (near-lossless), bt709 tagged.
     captions: [(t0, t1, word)]   bigs: [(t0, t1, text, colour)]   stills: list of output times -> PNGs, no video.
     alpha_dir / cbox: her cut-out masks (cutout_masks) and source crop (cut_box), needed for "cut" hops.
     shadow: opacity of the soft shadow under her cut-out (0 = none).
+    look: an extra ffmpeg filter for a variation's grade (e.g. "colorbalance=rs=.03:bs=-.02,eq=saturation=1.06").
     zooms: [(t0, t1, scale)] punch-ins on a word (her "zoom in on BORING"): she eases up to `scale` (about 1.12)
     over ~0.17 s from the seam she stands on, holds, and eases back over 0.1 s."""
     from PIL import ImageFilter
@@ -701,8 +706,8 @@ def render(out_mp4, cut, sections, hops, captions, bigs, track, palette="prism",
                 return None
             bx, by, bw, bh = cbox
             alpha_cache[f] = np.asarray(Image.open(p).crop((bx, by, bx + bw, by + bh)), np.float32)
-            if len(alpha_cache) > 6:
-                alpha_cache.pop(min(alpha_cache))
+            while len(alpha_cache) > 6:                 # oldest first: lines can be reordered (variations)
+                alpha_cache.pop(next(iter(alpha_cache)))
         return alpha_cache[f]
 
     def alpha_at(f):
@@ -738,7 +743,7 @@ def render(out_mp4, cut, sections, hops, captions, bigs, track, palette="prism",
         her face. Pale yellow needs a dark backdrop; her black jacket is usually it."""
         if hop[0] in anchors:
             return anchors[hop[0]]
-        _, x, y, w, h, kind = hop
+        _, x, y, w, h, kind = hop[:6]
         k = hop_t.index(hop[0])
         t_next = hop_t[k + 1] if k + 1 < len(hop_t) else 1e9
         ws = [cap_img(wd) for c0, _, wd in captions if hop[0] - 1e-3 <= c0 < t_next and c0 >= sec.t0 - 0.05]
@@ -782,7 +787,8 @@ def render(out_mp4, cut, sections, hops, captions, bigs, track, palette="prism",
         zf = zoom_at(t)
         canvas = collage(sec.collage).copy()
         hop = window_at(hops, t)
-        th, x, y, w, h, kind = hop
+        th, x, y, w, h, kind = hop[:6]
+        big_shot = len(hop) > 6 and hop[6]
         if kind == "box":
             cx, cy, _ = face_at(track, cut.src(min(t, cut.dur - 1 / FPS)))
             big = w >= WIN_SIZES["L"][0]
@@ -798,7 +804,7 @@ def render(out_mp4, cut, sections, hops, captions, bigs, track, palette="prism",
             canvas.paste(frame.resize((w, h), Image.LANCZOS, box=(x0, y0, x0 + cw, y0 + chh)), (x, y))
         else:
             k = int(round((t - th) * FPS))
-            s = (POP[k] if 0 <= k < len(POP) else 1.0) * zf
+            s = (POP[k] if 0 <= k < len(POP) and not big_shot else 1.0) * zf   # big shots never pop (no size jump)
             dw, dh = round(w * s), round(h * s)
             dx, dy = x + (w - dw) / 2, y + h - dh                 # pops up from the seam she stands on
             bx, by, bw, bh = cbox
@@ -851,7 +857,8 @@ def render(out_mp4, cut, sections, hops, captions, bigs, track, palette="prism",
 
     enc = subprocess.Popen([FF, "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
                             "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-vf",
-                            "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-c:v", "libx264",
+                            (look + "," if look else "") + "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+                            "-c:v", "libx264",
                             "-preset", "slow", "-crf", str(crf), "-profile:v", "high", "-colorspace", "bt709",
                             "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
                             "-movflags", "+faststart", str(out_mp4)], stdin=subprocess.PIPE)

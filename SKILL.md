@@ -1,14 +1,15 @@
 ---
 name: collage-hop
-description: Edit Vlada's (@vlada.asana) talking-head reels in the "hopping face over mood-board collages" style. Every line or topic gets its own full-screen 6-piece bento collage (mixed sizes, bright, all in one colour palette), edge to edge with no gutters. Her talking head is a cut-out of her body (no background) that pops from seam to seam round the collage on spoken words, sped up 1.1x; a square window of her footage appears only in a few hook shots. One-word captions in her yellow-captions style (Helvetica Neue Bold, #FAF68C, never rounded) sit on the darkest spot near her, and big expanded-caps hook words sit over her at the start. The sound is a barely-there matching ElevenLabs track with a gentle click on every collage change. Also writes the witty "I'm allergic to boring" style scripts for it and builds the collages (her own collages, palette-matched AI tiles, graded real photos). Use it whenever she asks for "the collage edit", "my face moving around collages", a mood-board / "things that inspired me" / explainer reel built from collages, "6-piece collages", "like the I rebuke the boring reel", or shares a talking head plus collages to cut this way, even if she doesn't name the skill.
+description: Edit Vlada's (@vlada.asana) talking-head reels in the "hopping face over mood-board collages" style. Every line or topic gets its own full-screen 6-piece bento collage (mixed sizes, bright, all in one colour palette), edge to edge with no gutters. Her talking head is a cut-out of her body (no background) that pops from seam to seam round the collage on spoken words, sped up 1.1x; she is a cut-out from the first frame, one size through the hook, punching in only on an emphasized word. One-word captions in her yellow-captions style (Helvetica Neue Bold, #FAF68C, never rounded) sit on the darkest spot near her, and big expanded-caps hook words sit over her at the start. The sound is a barely-there matching ElevenLabs track with a gentle click on every collage change. Also writes the witty "I'm allergic to boring" style scripts for it and builds the collages (her own collages, palette-matched AI tiles, graded real photos). Use it whenever she asks for "the collage edit", "my face moving around collages", a mood-board / "things that inspired me" / explainer reel built from collages, "6-piece collages", "like the I rebuke the boring reel", or shares a talking head plus collages to cut this way, even if she doesn't name the skill.
 ---
 
 # Collage hop
 
 The reference reel is broken down in `references/reference-breakdown.md`. Read it once per session. Script rules and
 a worked Shenzhen script are in `references/script-formula.md`. The first finished reel is
-`examples/quartz_build.py`: quartz becoming your phone, 46 s at 1.1x, 9 collages (v3: cut-out, bento, bright tiles,
-yellow captions, opening boom, punch-in, ElevenLabs track). Copy its structure for every new reel.
+`examples/quartz_build.py`: quartz becoming your phone, 46 s at 1.1x, 9 collages (v4: cut-out from frame 1,
+bento, bright tiles, yellow captions, opening boom, ElevenLabs track), plus posting variations A and B. Copy its
+structure for every new reel.
 
 Engine: `scripts/collage_hop.py`, pure PIL, numpy and ffmpeg. It runs with reel-studio's Python:
 `~/.claude/skills/reel-studio/reel run build.py` (`build.py stills` renders layout-check PNGs only).
@@ -37,10 +38,16 @@ Music: a track generated to match the reel (Higgsfield ElevenLabs Music v2.5, in
     chin stay in the safe zone.
   - Each hop **pops** her in from the seam (scale 0.86 → 0.97 → 1.03 → 1.0 over 4 frames), with a soft shadow at 30%.
   - It **hops** on a word start every 0.6–1.3 s. It always hops on a collage change and **on every splice**, which is how jump cuts disappear. Each spot is at least 300 px from the last.
-- **Square window: hook only.** She likes "a square for some shots" in the first phrase. The hook alternates one
-  shot per big-word chunk: square `L` 760×900 → cut-out XL → square → cut-out XL. The punchline is cut-out only,
-  XL and L alternating. Set it with `Section(big=[(t0, t1, "box"|"cut", "L"|"XL"), ...])`.
-- **Punch-in on the hook's key word** (her ask: "zoom in on BORING" in "I'm allergic to boring"): `render(..., zooms=[(t_word, t_end, 1.12)])`. She eases up about 12% from the seam over 0.17 s, holds, and eases back. Use it on the one word the hook hangs on, and optionally on the callback in the close.
+- **The hook (her note, 2026-12-08, v4):**
+  - She is a **cut-out from the very first frame**: no square window, no room background in the first seconds.
+  - **One size through the hook** (one big XL shot, `Section(big=[(0, t_end, "cut", "XL")])`): no pop, no size jump.
+  - A **punch-in only when the hook has a word she emphasizes** ("I'm allergic to BORING"). Use
+    `render(..., zooms=[(t_word, t_end, 1.12)])`: she eases up about 12% from the seam over 0.17 s, holds, and eases
+    back. With no emphasized word (the quartz hook) there is no zoom at all.
+  - A splice inside the hook: keep the size and slide her across instead (`(t0, t1, "cut", "XL", "L")` then
+    `"R"`), so the hop hides the jump cut.
+  - The square window (`"box"`) is only for when she asks for it again. The punchline stays cut-out only, XL and L
+    alternating. Big shots never pop.
 - **Speed:** `Cut(..., speed=1.1)`. 1.1 is her safe pick; 1.2 only if it still sounds natural. Frames are dropped
   evenly (never blended) and the voice is time-stretched with `atempo` (pitch kept), so lip sync stays exact.
 - **Captions: her yellow-captions style, bigger. Never rounded (her global rule, 2026-12-08).**
@@ -60,7 +67,7 @@ Music: a track generated to match the reel (Higgsfield ElevenLabs Music v2.5, in
   - Voice chain: high-pass 75 Hz, light de-noise, −2 dB at 250 Hz, +2 dB at 3.5 kHz, de-esser, gentle compression.
   - A matching, good-sounding ElevenLabs track **23 LU under the voice**, ducked 3 dB more under speech. She wants it "very unnoticeable", but it must be there, and it must sound good where it's heard.
   - Generate 2 takes (duration ≥ video + 8 s), check them with `radar-remakes/track_info.py`, and take the one at full energy from its first beat. Start on that beat and fade out over the last second.
-  - **A bomb/boom on the very first frame** (her ask). Epidemic Sound "Designed, Boom, Low Hit" via Higgsfield `search_sound_effects` / `download_sound_effect`, peak −9 dBFS. Download it fresh for each new video, as the licence requires.
+  - **A bomb/boom on the very first frame** (her ask). Epidemic Sound "Designed, Boom, Low Hit" via Higgsfield `search_sound_effects` / `download_sound_effect`, peak about −17 dBFS, 1.3 s long with a fade from 0.45 s, so it hits under her voice, not over it. Download it fresh for each new video, as the licence requires.
   - A gentle click (Mighty Mouse click at −14 dBFS) on every collage change, and a softer one (−19) on big-word changes. No whooshes or pops beyond the opening boom.
   - Final level −14 LUFS via `reel post`.
 - **Quality never drops:**
@@ -107,6 +114,22 @@ Music: a track generated to match the reel (Higgsfield ElevenLabs Music v2.5, in
 - No word sits on her eyes or mouth. Big words go over her chest.
 - The music is audible only in pauses. The clicks are soft but present.
 - Duration equals the cut plus the 0.35 s tail, with an exact frame count.
+
+## Posting variations (her rule: Instagram must see each as a different video)
+`examples/quartz_build.py` builds every version from one file: `build.py main|A|B [notext] [stills|audio]`.
+- **Each variation changes:**
+  - the hook: a different line as the cold open, e.g. the punchline or the "I'm in Shenzhen" line
+  - line order and length (drop a line or two)
+  - the music: a new ElevenLabs take
+  - the bento layout of every collage, and tile order so the big slots get big sources
+  - the hop seed
+  - a light grade (`render(look=...)`: cooler or warmer)
+  - the cover
+- The cold open follows the hook rules above: one still XL cut-out, big words in chunks, no zoom unless a word is emphasized.
+- Cut off a leading "And" at a measured dip, not a guess.
+- **`notext`** renders the same cut with no captions and no big words (she asked for these too). The sound is the same, minus the soft ticks on big-word changes.
+- Stage the text versions on the dashboard (add-dashboard skill), each with its own captions and cover. Put the slot she
+  asked for in the title. She sets the time and approves; you never schedule, approve or post.
 
 ## Revisions
 - Keep earlier cuts as separate files (`_v1`, `_v2`).
